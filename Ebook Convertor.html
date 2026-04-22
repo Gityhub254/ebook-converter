@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ebook convertor</title>
+
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: #0b1220;
+    color: white;
+    display: flex;
+    justify-content: center;
+    padding: 60px;
+  }
+
+  .app {
+    width: 700px;
+    background: #111827;
+    padding: 35px;
+    border-radius: 16px;
+    box-shadow: 0 15px 40px rgba(0,0,0,0.5);
+  }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+
+  h1 {
+    font-size: 28px;
+    margin: 0;
+  }
+
+  #fileNameDisplay {
+    font-size: 13px;
+    opacity: 0.75;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+  }
+
+  input {
+    width: 100%;
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 10px;
+    border: none;
+    font-size: 16px;
+    outline: none;
+  }
+
+  .top-row {
+    display: flex;
+    gap: 14px;
+    margin-top: 14px;
+  }
+
+  #fileInput { display: none; }
+
+  .drop-area {
+    flex: 0.25;
+    background: #16a34a;
+    padding: 18px;
+    border-radius: 10px;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    font-size: 13px;
+    border: 2px dashed transparent;
+  }
+
+  .drop-area:hover {
+    background: #15803d;
+  }
+
+  .drop-area.dragover {
+    border: 2px dashed white;
+    background: #22c55e;
+  }
+
+  .loader {
+    flex: 0.75;
+    display: none;
+    align-items: center;
+    gap: 12px;
+    background: #0f172a;
+    border-radius: 10px;
+    padding: 14px;
+  }
+
+  .bar {
+    flex: 1;
+    height: 10px;
+    background: #1f2937;
+    border-radius: 20px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    width: 0%;
+    background: #3b82f6;
+  }
+
+  .progress-text {
+    font-size: 13px;
+    min-width: 45px;
+    text-align: right;
+  }
+
+  button {
+    width: 100%;
+    margin-top: 14px;
+    padding: 14px;
+    border: none;
+    border-radius: 10px;
+    background: #3b82f6;
+    color: white;
+    font-size: 16px;
+    cursor: pointer;
+  }
+
+  button:disabled { opacity: 0.5; }
+
+  .small {
+    margin-top: 10px;
+    font-size: 13px;
+    opacity: 0.75;
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+
+  <div class="header">
+    <h1>Ebook convertor</h1>
+    <div id="fileNameDisplay"></div>
+  </div>
+
+  <input id="title" placeholder="Book Title">
+
+  <div class="top-row">
+    <div class="drop-area" id="dropArea">Drag file here or click to Upload</div>
+
+    <div class="loader" id="loader">
+      <div class="bar"><div class="bar-fill" id="barFill"></div></div>
+      <div class="progress-text" id="progressText">0%</div>
+    </div>
+  </div>
+
+  <input type="file" id="fileInput" accept="*">
+
+  <button onclick="convertEPUB()">Convert to EPUB</button>
+  <button id="downloadBtn" onclick="downloadFile()" disabled>Download file</button>
+
+  <div class="small">Upload .txt or .docx files</div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<script>
+const fileInput = document.getElementById("fileInput");
+const dropArea = document.getElementById("dropArea");
+const loader = document.getElementById("loader");
+const barFill = document.getElementById("barFill");
+const progressText = document.getElementById("progressText");
+const fileNameDisplay = document.getElementById("fileNameDisplay");
+const downloadBtn = document.getElementById("downloadBtn");
+
+let lastBlob = null;
+let lastTitle = "My Book";
+
+function setFile(file){
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  fileInput.files = dt.files;
+  fileNameDisplay.textContent = file.name;
+}
+
+fileInput.addEventListener("change", () => {
+  if(fileInput.files[0]) fileNameDisplay.textContent = fileInput.files[0].name;
+});
+
+dropArea.addEventListener("click", () => fileInput.click());
+
+dropArea.addEventListener("dragover", e => {
+  e.preventDefault();
+  dropArea.classList.add("dragover");
+});
+
+dropArea.addEventListener("dragleave", () => {
+  dropArea.classList.remove("dragover");
+});
+
+dropArea.addEventListener("drop", e => {
+  e.preventDefault();
+  dropArea.classList.remove("dragover");
+  const file = e.dataTransfer.files[0];
+  if(file) setFile(file);
+});
+
+function showLoader(show){
+  loader.style.display = show ? "flex" : "none";
+  if(!show){
+    barFill.style.width = "0%";
+    progressText.textContent = "0%";
+  }
+}
+
+async function convertEPUB(){
+  const file = fileInput.files[0];
+  if(!file) return alert("Upload a file");
+
+  const title = document.getElementById("title").value || "My Book";
+  lastTitle = title;
+
+  const ext = file.name.split('.').pop().toLowerCase();
+
+  showLoader(true);
+  downloadBtn.disabled = true;
+  lastBlob = null;
+
+  const reader = new FileReader();
+
+  reader.onload = async function(e){
+    let htmlContent = "";
+
+    if(ext === "docx"){
+      const result = await mammoth.convertToHtml({arrayBuffer:e.target.result});
+      htmlContent = result.value;
+    } else {
+      htmlContent = `<p>` + e.target.result.replace(/\n/g,"</p><p>") + "</p>";
+    }
+
+    const zip = new JSZip();
+
+    // EPUB MUST start with uncompressed mimetype
+    zip.file("mimetype", "application/epub+zip", {compression:"STORE"});
+
+    zip.folder("META-INF").file("container.xml",
+`<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`);
+
+    // IMPORTANT: use XHTML not HTML
+    zip.folder("OEBPS").file("content.xhtml",
+`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="UTF-8"/>
+<title>${title}</title>
+</head>
+<body>
+<h1>${title}</h1>
+${htmlContent}
+</body>
+</html>`);
+
+    zip.folder("OEBPS").file("content.opf",
+`<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>${title}</dc:title>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="xhtml" href="content.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="xhtml"/>
+  </spine>
+</package>`);
+
+    lastBlob = await zip.generateAsync({type:"blob"}, function(meta){
+      const p = Math.floor(meta.percent);
+      barFill.style.width = p + "%";
+      progressText.textContent = p + "%";
+    });
+
+    downloadBtn.disabled = false;
+    showLoader(false);
+  };
+
+  if(ext === "docx") reader.readAsArrayBuffer(file);
+  else reader.readAsText(file);
+}
+
+function downloadFile(){
+  if(!lastBlob) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(lastBlob);
+  a.download = lastTitle + ".epub";
+  a.click();
+}
+</script>
+
+</body>
+</html>
